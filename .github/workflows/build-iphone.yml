@@ -1,0 +1,66 @@
+name: Build iPhone app
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_SDK: 10.0.405
+  WORKLOAD_SET: 10.0.405.1
+  XCODE: /Applications/Xcode_27.2.app
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Find the project
+        run: |
+          project=$(find . -name GeoTrack.csproj -print -quit)
+          if [ -z "$project" ]; then
+            echo "::error::GeoTrack.csproj was not uploaded"
+            exit 1
+          fi
+          folder=$(dirname "$project")
+          if [ ! -f "$folder/Platforms/iOS/SceneDelegate.cs" ]; then
+            echo "::error::These files are from the first zip. Upload the files from the newer GeoTrack.zip"
+            exit 1
+          fi
+          echo "PROJECT_DIR=$folder" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: ${{ env.DOTNET_SDK }}
+
+      - name: Select Xcode and .NET versions
+        run: |
+          sudo xcode-select --switch "$XCODE"
+          xcodebuild -version
+          echo "{\"sdk\":{\"version\":\"$DOTNET_SDK\",\"rollForward\":\"disable\"}}" > global.json
+          dotnet --version
+
+      - name: Install the iPhone tools for .NET
+        run: dotnet workload install maui-ios --version "$WORKLOAD_SET"
+
+      - name: Build
+        run: dotnet build "$PROJECT_DIR/GeoTrack.csproj" -c Release -r ios-arm64 -p:EnableCodeSigning=false
+
+      - name: Package as an IPA
+        run: |
+          app=$(find "$PROJECT_DIR/bin/Release" -type d -name GeoTrack.app -print -quit)
+          test -n "$app"
+          mkdir -p out/Payload
+          ditto "$app" out/Payload/GeoTrack.app
+          cd out && zip -qry GeoTrack.ipa Payload
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: GeoTrack-iPhone
+          path: out/GeoTrack.ipa
+          if-no-files-found: error
+          retention-days: 30
