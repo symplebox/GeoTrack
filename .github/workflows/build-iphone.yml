@@ -3,39 +3,65 @@ name: Build iPhone app
 on:
   push:
   workflow_dispatch:
+  schedule:
+    - cron: "23 0-5 * * *"
 
 permissions:
   contents: read
-
-env:
-  DOTNET_SDK: 10.0.401
-  WORKLOAD_SET: 10.0.401
-  XCODE: /Applications/Xcode_26.6.app
+  actions: read
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      needed: ${{ steps.look.outputs.needed }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          needed=true
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_sha == env.GITHUB_SHA)] | length')
+            if [ "$count" -gt 0 ]; then needed=false; fi
+          fi
+          echo "Build needed: $needed"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
   build:
-    runs-on: macos-26-intel
+    needs: check
+    if: needs.check.outputs.needed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mac: macos-26-intel
+            sdk: 10.0.401
+            workload: 10.0.401
+            xcode: /Applications/Xcode_26.6.app
+          - mac: xcode-27
+            sdk: 10.0.405
+            workload: 10.0.405.1
+            xcode: /Applications/Xcode_27.2.app
+    name: build on ${{ matrix.mac }}
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 60
+    env:
+      DOTNET_SDK: ${{ matrix.sdk }}
+      WORKLOAD_SET: ${{ matrix.workload }}
+      XCODE: ${{ matrix.xcode }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Find the project
         run: |
           project=$(find . -name GeoTrack.csproj -print -quit)
-          if [ -z "$project" ]; then
-            echo "::error::GeoTrack.csproj was not uploaded"
-            exit 1
-          fi
-          folder=$(dirname "$project")
-          if [ ! -f "$folder/Platforms/iOS/SceneDelegate.cs" ]; then
-            echo "::error::These files are from the first zip. Upload the files from the newer GeoTrack.zip"
-            exit 1
-          fi
-          echo "PROJECT_DIR=$folder" >> "$GITHUB_ENV"
+          test -n "$project"
+          echo "PROJECT_DIR=$(dirname "$project")" >> "$GITHUB_ENV"
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: ${{ env.DOTNET_SDK }}
+          dotnet-version: ${{ matrix.sdk }}
 
       - name: Select Xcode and .NET versions
         run: |
@@ -60,7 +86,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: GeoTrack-iPhone
+          name: GeoTrack-iPhone-${{ matrix.mac }}
           path: out/GeoTrack.ipa
           if-no-files-found: error
           retention-days: 30
