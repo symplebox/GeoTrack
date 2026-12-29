@@ -8,13 +8,13 @@ permissions:
   contents: read
 
 env:
-  DOTNET_SDK: 10.0.405
-  WORKLOAD_SET: 10.0.405.1
-  XCODE: /Applications/Xcode_27.2.app
+  DOTNET_SDK: 10.0.401
+  WORKLOAD_SET: 10.0.401
+  XCODE: /Applications/Xcode_26.6.app
 
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
